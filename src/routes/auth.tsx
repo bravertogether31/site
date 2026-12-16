@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/input-otp";
 import { supabase } from "@/integrations/supabase/client";
 import { roleHome } from "@/lib/account-access";
+import { getExistingAdvisorInvitation } from "@/lib/existing-advisor-invitations.functions";
 import { getAccountAccessState, getNeonAccountAccessState } from "@/lib/account-access.functions";
 import { cn } from "@/lib/utils";
 
@@ -103,6 +104,7 @@ function AuthPage() {
   const navigate = useNavigate();
   const getAccess = useServerFn(getAccountAccessState);
   const getNeonAccess = useServerFn(getNeonAccountAccessState);
+  const getExistingInvitation = useServerFn(getExistingAdvisorInvitation);
   const { mode: requestedMode, recovery: requestedRecovery } = Route.useSearch();
 
   const [mode, setMode] = useState<AuthMode>(requestedMode ?? "signup");
@@ -126,6 +128,13 @@ function AuthPage() {
   const continueAfterAuth = useCallback(async () => {
     const access = import.meta.env.VITE_BRAVER_AUTH_PROVIDER === "neon"
       ? await getNeonAccess() : await getAccess();
+    if (import.meta.env.VITE_BRAVER_AUTH_PROVIDER === "neon" && (access.role === "member" || access.role === "advisor")) {
+      const invitation = await getExistingInvitation().catch(() => null);
+      if (invitation) {
+        await navigate({ to: "/profile", replace: true });
+        return;
+      }
+    }
     const pendingCompetition = window.sessionStorage.getItem("braver_competition_resume");
     if (access.role === "member" && pendingCompetition &&
       /^[a-z0-9-]{1,120}$/.test(pendingCompetition)) {
@@ -145,7 +154,7 @@ function AuthPage() {
         : {}),
       replace: true,
     });
-  }, [getAccess, getNeonAccess, navigate]);
+  }, [getAccess, getNeonAccess, getExistingInvitation, navigate]);
 
   useEffect(() => {
     const nextMode = requestedMode ?? "signup";
