@@ -8,6 +8,7 @@ import { SiteLayout, Section, Eyebrow } from "@/components/SiteLayout";
 import { supabase } from "@/integrations/supabase/client";
 import type { EffectiveAccountRole } from "@/lib/account-access";
 import { getAccountAccessState, getNeonAccountAccessState } from "@/lib/account-access.functions";
+import { ExistingAdvisorInvitation } from "@/components/ExistingAdvisorInvitation";
 
 export const Route = createFileRoute("/_authenticated/profile")({
   component: ProfilePage,
@@ -167,6 +168,7 @@ function ProfilePage() {
       </div>
 
       <Section className="py-12">
+        <ExistingAdvisorInvitation />
         <form onSubmit={save} className="max-w-2xl space-y-5">
           <Field label="Display name" value={form.display_name} onChange={(value) => setForm((current) => ({ ...current, display_name: value }))} required maxLength={80} />
           <Field label="Headline" placeholder="e.g. Student interested in privacy and technology" value={form.headline} onChange={(value) => setForm((current) => ({ ...current, headline: value }))} maxLength={160} />

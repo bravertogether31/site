@@ -54,4 +54,76 @@ await assert.rejects(db.query(`INSERT INTO public.messages(conversation_id,sende
 await db.exec('RESET ROLE');
 console.log('Queue privacy, competing claims, cross-account access, role inconsistency, AI handoff and closed-thread permissions passed.');
 console.log('Database migrations, public directory grants, competition source and atomic usage allowance passed.');
+// Existing directory invitations use the same SQL operations as the server handlers.
+await db.exec(await readFile('scripts/neon/20261216_existing_advisor_invitations.sql','utf8'));
+const {createInvitation,activateInvitation,revokeInvitation}=await import('../src/lib/existing-advisor-invitations-db.server.ts');
+const sql={query:async (statement,params=[])=>{
+  const result=await db.query(statement,params);
+  return {...result,rowCount:result.rows.length || result.affectedRows || 0};
+}};
+const admin='44444444-4444-4444-8444-444444444444';
+await db.exec(`SET request.jwt.claims='{"role":"service_role"}';
+  INSERT INTO auth.users(id,email) VALUES('${admin}','admin@example.invalid');
+  INSERT INTO public.user_roles(user_id,role) VALUES('${admin}','admin');
+  CREATE SCHEMA neon_auth;
+  CREATE TABLE neon_auth."user"(id uuid PRIMARY KEY,email text NOT NULL UNIQUE,"emailVerified" boolean NOT NULL,banned boolean DEFAULT false);
+  INSERT INTO neon_auth."user" VALUES
+    ('${member}','member@example.invalid',true,false),
+    ('${advisor}','advisor@example.invalid',true,false),
+    ('${other}','other@example.invalid',false,false),
+    ('${admin}','admin@example.invalid',true,false);
+  UPDATE public.profiles SET headline='Private member headline',bio='Private member bio' WHERE id='${member}';`);
+const cards=(await db.query('SELECT id,display_name,headline,bio FROM public.public_advisors ORDER BY sort_order,id LIMIT 3')).rows;
+const [first,second,third]=cards;
+await assert.rejects(createInvitation(sql,member,first.id,'member@example.invalid'),/Administrator access/);
+assert.equal((await db.query('SELECT count(*)::int n FROM private.existing_advisor_invitations')).rows[0].n,0);
+await createInvitation(sql,admin,first.id,'member@example.invalid');
+await assert.rejects(createInvitation(sql,admin,second.id,'member@example.invalid'),/another advisor/);
+await assert.rejects(createInvitation(sql,admin,first.id,'member@example.invalid'),/one minute/);
+await db.exec('SET ROLE anon');
+await assert.rejects(db.query('SELECT email FROM private.existing_advisor_invitations'));
+await db.exec('RESET ROLE; SET ROLE authenticated');
+await assert.rejects(db.query('SELECT email FROM private.existing_advisor_invitations'));
+await assert.rejects(db.query("UPDATE private.existing_advisor_invitations SET status='active'"));
+await db.exec('RESET ROLE');
+await assert.rejects(activateInvitation(sql,other,'member@example.invalid',first.id),/verified invitation email/);
+await assert.rejects(activateInvitation(sql,advisor,'advisor@example.invalid',first.id),/not available/);
+await createInvitation(sql,admin,second.id,'other@example.invalid');
+await assert.rejects(activateInvitation(sql,other,'other@example.invalid',second.id),/verified invitation email/);
+await revokeInvitation(sql,admin,second.id);
+await db.query('UPDATE neon_auth."user" SET "emailVerified"=true WHERE id=$1',[other]);
+await assert.rejects(activateInvitation(sql,other,'other@example.invalid',second.id),/not available/);
+await db.query("UPDATE private.existing_advisor_invitations SET expires_at=now()-interval '1 second',invited_at=now()-interval '2 minutes' WHERE advisor_id=$1",[first.id]);
+await assert.rejects(activateInvitation(sql,member,'member@example.invalid',first.id),/not available/);
+await createInvitation(sql,admin,first.id,'member@example.invalid');
+await activateInvitation(sql,member,'member@example.invalid',first.id);
+assert.equal((await db.query('SELECT linked_user_id FROM public.public_advisors WHERE id=$1',[first.id])).rows[0].linked_user_id,member);
+const activated=(await db.query('SELECT status,cv_file_path,admin_note FROM public.advisor_applications WHERE user_id=$1',[member])).rows[0];
+assert.equal(activated.status,'approved');assert.equal(activated.cv_file_path,null);
+assert.match(activated.admin_note,/Preapproved existing advisor/);
+const newProfile=(await db.query('SELECT headline,bio,display_name,is_public,accepting_messages FROM public.profiles WHERE id=$1',[member])).rows[0];
+assert.equal(newProfile.headline,first.headline);assert.equal(newProfile.bio,first.bio);
+assert.equal(newProfile.display_name,first.display_name);assert.equal(newProfile.is_public,true);
+assert.equal(newProfile.accepting_messages,true);
+await db.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${member}'; SET request.jwt.claims='{"role":"authenticated"}';`);
+assert.equal((await db.query('SELECT private.current_account_role() role')).rows[0].role,'advisor');
+await db.exec(`RESET ROLE; SET request.jwt.claims='{"role":"service_role"}';`);
+await assert.rejects(activateInvitation(sql,member,'member@example.invalid',first.id),/not available/);
+await assert.rejects(revokeInvitation(sql,other,first.id),/Administrator access/);
+await revokeInvitation(sql,admin,first.id);
+assert.equal((await db.query('SELECT linked_user_id FROM public.public_advisors WHERE id=$1',[first.id])).rows[0].linked_user_id,null);
+assert.equal((await db.query('SELECT status FROM private.existing_advisor_invitations WHERE advisor_id=$1',[first.id])).rows[0].status,'revoked');
+await db.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${member}'; SET request.jwt.claims='{"role":"authenticated"}';`);
+assert.equal((await db.query('SELECT private.current_account_role() role')).rows[0].role,'member');
+await db.exec(`RESET ROLE; SET request.jwt.claims='{"role":"service_role"}';`);
+await createInvitation(sql,admin,third.id,'advisor@example.invalid');
+await activateInvitation(sql,advisor,'advisor@example.invalid',third.id);
+assert.equal((await db.query('SELECT linked_user_id FROM public.public_advisors WHERE id=$1',[third.id])).rows[0].linked_user_id,advisor);
+assert.equal((await db.query('SELECT count(*)::int n FROM public.public_advisors')).rows[0].n,7);
+await revokeInvitation(sql,admin,third.id);
+await db.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${advisor}'; SET request.jwt.claims='{"role":"authenticated"}';`);
+assert.equal((await db.query('SELECT private.current_account_role() role')).rows[0].role,'member');
+assert.equal((await db.query('SELECT body FROM public.messages WHERE conversation_id=$1',[thread])).rows.length,0);
+await db.exec('RESET ROLE');
+console.log('Existing advisor invitations: private data, admin authorization, exact verified email, duplicate/cooldown checks, expiry, cancellation, existing-account linking, no CV requirement, profile privacy, replay and role revocation passed.');
 await db.close();

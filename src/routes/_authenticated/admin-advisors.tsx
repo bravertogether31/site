@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { SiteLayout, Section, Eyebrow } from "@/components/SiteLayout";
 import { getAdvisorCvDownload, listAdvisorApplications, reviewAdvisorApplication } from "@/lib/advisor-application.functions";
 import { cn } from "@/lib/utils";
+import { ExistingAdvisorManagement } from "@/components/ExistingAdvisorManagement";
 
 type Status = "pending" | "more_info" | "approved" | "denied";
 type Application = {
@@ -49,6 +50,7 @@ function AdminAdvisorsPage() {
   const reviewApplication = useServerFn(reviewAdvisorApplication);
   const getCvDownload = useServerFn(getAdvisorCvDownload);
   const [applications, setApplications] = useState<Application[]>([]);
+  const [tab, setTab] = useState<"applications" | "existing">("applications");
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | Status>("pending");
@@ -117,8 +119,13 @@ function AdminAdvisorsPage() {
 
   return (
     <SiteLayout>
-      <div className="bg-hero"><Section className="py-14"><Eyebrow><UserRoundSearch className="h-3.5 w-3.5" /> Admin review</Eyebrow><h1 className="mt-3 text-4xl font-bold text-navy-deep">Advisor applications</h1><p className="mt-2 max-w-2xl text-navy-deep/70">Review applications, download verified CVs, contact candidates and record each decision.</p></Section></div>
+      <div className="bg-hero"><Section className="py-14"><Eyebrow><UserRoundSearch className="h-3.5 w-3.5" /> Admin review</Eyebrow><h1 className="mt-3 text-4xl font-bold text-navy-deep">Advisor management</h1><p className="mt-2 max-w-2xl text-navy-deep/70">Review new applications and manage existing Digital Legal Advisor accounts.</p></Section></div>
       <Section className="py-10">
+        <div className="mb-6 flex flex-wrap gap-2" role="group" aria-label="Advisor management views">
+          <button type="button" aria-pressed={tab === "applications"} onClick={() => setTab("applications")} className={cn("rounded-full border px-5 py-2.5 text-sm font-semibold", tab === "applications" ? "border-navy bg-navy text-white" : "border-border bg-card")}>New applications</button>
+          <button type="button" aria-pressed={tab === "existing"} onClick={() => setTab("existing")} className={cn("rounded-full border px-5 py-2.5 text-sm font-semibold", tab === "existing" ? "border-navy bg-navy text-white" : "border-border bg-card")}>Existing advisors</button>
+        </div>
+        {tab === "existing" ? <ExistingAdvisorManagement /> : <>
         <div className="flex flex-wrap gap-2">
           {filters.map(([value, label]) => <button key={value} onClick={() => setFilter(value)} className={cn("rounded-full border px-4 py-2 text-sm font-semibold", filter === value ? "border-navy bg-navy text-white" : "border-border bg-card text-muted-foreground hover:text-foreground")}>{label} <span className="ml-1 opacity-70">{counts[value]}</span></button>)}
         </div>
@@ -153,6 +160,7 @@ function AdminAdvisorsPage() {
             )}
           </main>
         </div>
+        </>}
       </Section>
     </SiteLayout>
   );
